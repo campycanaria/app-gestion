@@ -1,13 +1,13 @@
 <!doctype html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Voz · Campy Canaria</title>
 <style>body{margin:0;background:#0c151d;color:#e8f7f9;font:16px system-ui,sans-serif}main{max-width:540px;margin:auto;padding:22px}h1{font-size:25px;margin:8px 0}p{color:#b5cbd4;line-height:1.5}textarea{box-sizing:border-box;width:100%;min-height:180px;padding:13px;background:#101f2a;color:#fff;border:1px solid #4c6878;border-radius:12px;font:inherit;resize:vertical}button{box-sizing:border-box;width:100%;margin:8px 0 0;padding:14px;border:1px solid #456878;border-radius:12px;background:#192f3d;color:#eef9fa;font:700 16px system-ui;cursor:pointer}button.primary{background:#7aefc8;color:#0d2930}button[aria-pressed=true]{background:#823c40;border-color:#ef878b}button:disabled{opacity:.45;cursor:default}#status{min-height:42px;font-size:14px}.tag{font-size:12px;letter-spacing:.1em;color:#7aefc8}</style></head>
-<body><main><div class="tag">CAMPY CANARIA · VOZ</div><h1 id="title">Dictado por voz</h1><p>Pulsa hablar, concede el permiso de micrófono y dicta. Puedes revisar y corregir el texto antes de devolverlo.</p><button id="mic" class="primary" aria-pressed="false">🎙 Empezar a hablar</button><p id="status" role="status" aria-live="polite">Preparado.</p><label for="text">Texto reconocido</label><textarea id="text" maxlength="6000" placeholder="Dicta o escribe aquí"></textarea><button id="send" class="primary" disabled>Devolver texto a Campy</button><button id="copy">Copiar texto</button><button id="cancel">Cerrar</button><p>Si el navegador no admite el dictado, utiliza el micrófono del teclado del móvil o Windows + H. El reconocimiento puede usar el servicio de voz del navegador; esta página no almacena grabaciones ni contiene claves de Campy.</p></main>
+<body><main><div class="tag">CAMPY CANARIA · VOZ</div><h1 id="title">Dictado por voz</h1><p>Pulsa hablar y dicta una frase completa. Si haces una pausa, pulsa de nuevo para añadir otra frase sin perder lo anterior. Revisa el texto antes de devolverlo.</p><button id="mic" class="primary" aria-pressed="false">🎙 Empezar a hablar</button><p id="status" role="status" aria-live="polite">Preparado.</p><label for="text">Texto reconocido</label><textarea id="text" maxlength="6000" placeholder="Dicta o escribe aquí"></textarea><button id="send" class="primary" disabled>Devolver texto a Campy</button><button id="copy">Copiar texto</button><button id="cancel">Cerrar</button><p>Si el navegador no admite el dictado, utiliza el micrófono del teclado del móvil o Windows + H. El reconocimiento puede usar el servicio de voz del navegador; esta página no almacena grabaciones ni contiene claves de Campy.</p></main>
 <script>
 'use strict';
 const $=id=>document.getElementById(id), params=new URLSearchParams(location.hash.slice(1)), token=params.get('token')||'', mode=params.get('mode')==='assistant'?'assistant':'manual';
 const origin=params.get('origin')||'';let parentOrigin='';try{const u=new URL(origin);if(u.origin===origin&&u.protocol==='https:'&&(u.hostname==='script.google.com'||u.hostname==='script.googleusercontent.com'||u.hostname.endsWith('-script.googleusercontent.com'))&&/^manual_[\w-]{9,80}$/.test(token))parentOrigin=u.origin;}catch(e){}
 $('title').textContent=mode==='assistant'?'Preguntar a Campy':'Dictar gastos';$('text').maxLength=mode==='assistant'?450:6000;
-let recognition=null,base='',results='',sending=false,ackTimer=null;
+let recognition=null,sending=false,ackTimer=null;
 const status=msg=>$('status').textContent=msg;
 function paint(){const active=!!recognition;$('mic').textContent=active?'■ Terminar dictado':'🎙 Empezar a hablar';$('mic').setAttribute('aria-pressed',String(active));$('text').readOnly=active||sending;$('send').disabled=active||sending||!$('text').value.trim();$('copy').disabled=active||sending;$('mic').disabled=sending;}
 function notify(type,extra={}){if(!parentOrigin||!window.opener)return false;try{window.opener.postMessage({type,token,...extra},parentOrigin);return true;}catch(e){return false;}}
@@ -17,11 +17,18 @@ $('mic').onclick=()=>{
   const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
   if(!SR){status('El navegador no admite reconocimiento de voz. Usa el teclado o Windows + H.');$('text').focus();return;}
   let r;try{r=new SR();}catch(e){status('No se pudo iniciar la voz. Usa el teclado.');return;}
-  base=$('text').value.trim();results='';let failed=false;r.lang='es-ES';r.continuous=true;r.interimResults=true;r.maxAlternatives=1;recognition=r;paint();
-  r.onresult=e=>{if(recognition!==r)return;results=Array.from(e.results).map(x=>x[0].transcript).join(' ');$('text').value=join(base,results).slice(0,$('text').maxLength);};
+  const base=$('text').value.trim();let failed=false,heard=false;r.lang='es-ES';r.continuous=false;r.interimResults=false;r.maxAlternatives=1;recognition=r;paint();
+  r.onresult=e=>{
+    if(recognition!==r)return;
+    // Single utterance: replace the recognition snapshot, never append interim hypotheses.
+    const finals=Array.from(e.results).filter(x=>x.isFinal&&x[0]&&x[0].transcript.trim());
+    if(!finals.length)return;
+    const phrase=finals[finals.length-1][0].transcript.trim();
+    heard=true;$('text').value=join(base,phrase).slice(0,$('text').maxLength);
+  };
   r.onerror=e=>{if(recognition!==r)return;failed=true;status('No se pudo usar la voz ('+e.error+'). Comprueba los permisos de campycanaria.com o utiliza el teclado.');};
-  r.onend=()=>{if(recognition!==r)return;recognition=null;paint();if(!failed)status('Dictado terminado. Puedes continuar hablando o devolver el texto.');};
-  try{r.start();status('Escuchando… Pulsa Terminar dictado cuando acabes.');}catch(e){recognition=null;paint();status('No se pudo activar el micrófono. Usa el teclado.');}
+  r.onend=()=>{if(recognition!==r)return;recognition=null;paint();if(!failed)status(heard?'Dictado terminado. Pulsa Empezar a hablar para añadir otra frase o devuelve el texto.':'No se reconoció ninguna frase. Pulsa Empezar a hablar para reintentar.');};
+  try{r.start();status('Escuchando… Dicta la frase completa. Una pausa puede terminar el dictado.');}catch(e){recognition=null;paint();status('No se pudo activar el micrófono. Usa el teclado.');}
 };
 $('text').oninput=paint;
 $('send').onclick=()=>{const value=$('text').value.trim();if(!value||recognition||sending)return;if(!notify('campy-voice-text',{text:value})){status('No hay conexión con la app. Pulsa Copiar texto y pégalo en Campy.');return;}sending=true;paint();status('Devolviendo el texto…');ackTimer=setTimeout(()=>{sending=false;paint();status('No se confirmó la recepción. Copia el texto y pégalo en Campy para no perderlo.');},5000);};
